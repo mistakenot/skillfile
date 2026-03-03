@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG_FILE="skills.json"
+DRY_RUN=0
+INSTALL_ALL=0
+INSTALL_GLOBAL=0
+
+INSTALL_OPTS=()
+
+usage() {
+  cat <<'USAGE'
+Usage: ./skillfile [options]
+
+Options:
+  -f, --file <path>     Path to JSON skill manifest (default: skills.json)
+      --all             Install to all supported agents
+  -g, --global          Install globally
+      --token <token>   Token for private sources (forwarded to skills install)
+      --dry-run         Print commands without executing
+  -h, --help            Show this help message
+USAGE
+}
+
+require_value() {
+  local flag="$1"
+  local value="${2-}"
+  if [[ -z "$value" || "$value" == -* ]]; then
+    echo "Missing value for $flag" >&2
+    usage
+    exit 1
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -f|--file)
+      require_value "$1" "${2-}"
+      CONFIG_FILE="$2"
+      shift 2
+      ;;
+    --all)
+      INSTALL_ALL=1
+      INSTALL_OPTS+=("--all")
+      shift
+      ;;
+    -g|--global)
+      INSTALL_GLOBAL=1
+      INSTALL_OPTS+=("--global")
+      shift
+      ;;
+    --token)
+      require_value "$1" "${2-}"
+      INSTALL_OPTS+=("--token" "$2")
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "Manifest not found: $CONFIG_FILE" >&2
+  exit 1
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "Missing required dependency: node" >&2
+  echo "Please install Node.js and rerun." >&2
+  exit 1
+fi
+
+if command -v skills >/dev/null 2>&1; then
+  SKILLS_CMD=(skills)
+elif command -v npx >/dev/null 2>&1; then
+  SKILLS_CMD=(npx --yes skills)
+else
+  echo "Missing required dependency: skills CLI" >&2
+  echo "Install one of the following and rerun:" >&2
+  echo "  1) npm install -g skills" >&2
+  echo "  2) npm install -g npx (or install Node.js/npm which includes npx)" >&2
+  exit 1
+fi
+
+parse_manifest() {
+  node -e '
+    const fs = require("fs");
+    const configFile = process.argv[1];
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(configFile, "utf8"));
+    } catch (error) {
+      console.error(`Invalid JSON in ${configFile}: ${error.message}`);
+      process.exit(2);
+    }
+    const agents = Array.isArray(data.agents) ? data.agents : [];
+    const skills = Array.isArray(data.skills) ? data.skills : [];
+    for (const agent of agents) {
+      if (typeof agent === "string" && agent.trim().length > 0) {
+        console.log(`A\t${agent.trim()}`);
+      }
+    }
+    for (const skill of skills) {
+      if (typeof skill === "string" && skill.trim().length > 0) {
+        console.log(`S\t${skill.trim()}`);
+      }
+    }
+  ' "$CONFIG_FILE"
+}
+
+SKILLS_LIST=()
+AGENTS_LIST=()
+NORMALIZED_AGENTS=()
+while IFS=$'\t' read -r kind item; do
+  if [[ -n "$item" ]]; then
+    if [[ "$kind" == "A" ]]; then
+      AGENTS_LIST+=("$item")
+    elif [[ "$kind" == "S" ]]; then
+      SKILLS_LIST+=("$item")
+    fi
+  fi
+done < <(parse_manifest)
+
+if [[ ${#SKILLS_LIST[@]} -eq 0 ]]; then
+  echo "No skills found in: $CONFIG_FILE" >&2
+  exit 1
+fi
+
+if [[ ${#AGENTS_LIST[@]} -eq 0 && ! " ${INSTALL_OPTS[*]} " =~ " --all " ]]; then
+  echo "No agents found in: $CONFIG_FILE (or pass --all)" >&2
+  exit 1
+fi
+
+normalize_agent() {
+  local agent="$1"
+  case "$agent" in
+    claude)
+      echo "claude-code"
+      ;;
+    *)
+      echo "$agent"
+      ;;
+  esac
+}
+
+if [[ ${#AGENTS_LIST[@]} -gt 0 ]]; then
+  for agent in "${AGENTS_LIST[@]}"; do
+    NORMALIZED_AGENTS+=("$(normalize_agent "$agent")")
+  done
+fi
+
+echo "Installing ${#SKILLS_LIST[@]} skill(s) from $CONFIG_FILE"
+
+run_cmd() {
+  local cmd=("$@")
+  if [[ $DRY_RUN -eq 1 ]]; then
+    printf '[dry-run] '
+    printf '%q ' "${cmd[@]}"
+    printf '\n'
+    return 0
+  fi
+  "${cmd[@]}"
+}
+
+echo "Checking installed skills for updates..."
+if [[ $INSTALL_ALL -eq 1 || ${#NORMALIZED_AGENTS[@]} -eq 0 ]]; then
+  check_cmd=("${SKILLS_CMD[@]}" check)
+  if [[ $INSTALL_GLOBAL -eq 1 ]]; then
+    check_cmd+=("--global")
+  fi
+  if ! run_cmd "${check_cmd[@]}"; then
+    echo "Warning: update check failed; continuing with install." >&2
+  fi
+else
+  for agent in "${NORMALIZED_AGENTS[@]}"; do
+    check_cmd=("${SKILLS_CMD[@]}" check "-a" "$agent")
+    if [[ $INSTALL_GLOBAL -eq 1 ]]; then
+      check_cmd+=("--global")
+    fi
+    if ! run_cmd "${check_cmd[@]}"; then
+      echo "Warning: update check failed for agent '$agent'; continuing." >&2
+    fi
+  done
+fi
+
+echo "Installing skills..."
+
+for skill in "${SKILLS_LIST[@]}"; do
+  cmd=("${SKILLS_CMD[@]}" install "$skill")
+  if [[ ${#NORMALIZED_AGENTS[@]} -gt 0 ]]; then
+    for agent in "${NORMALIZED_AGENTS[@]}"; do
+      cmd+=("-a" "$agent")
+    done
+  fi
+  cmd+=("--yes")
+  cmd+=("${INSTALL_OPTS[@]}")
+
+  echo "-> $skill"
+  run_cmd "${cmd[@]}"
+done
+
+echo "Done."
