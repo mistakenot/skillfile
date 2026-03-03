@@ -2,3 +2,8 @@
 .claude/
 node_modules/
 .DS_Store
+skills-lock.json
+.env
+.env.*
+*.log
+.npmrc
