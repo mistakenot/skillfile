@@ -71,8 +71,18 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ! -f "$CONFIG_FILE" ]]; then
-  echo "Manifest not found: $CONFIG_FILE" >&2
-  exit 1
+  if [[ "$CONFIG_FILE" == "skills.json" ]]; then
+    cat > "$CONFIG_FILE" <<'JSON'
+{
+  "agents": ["claude", "codex"],
+  "skills": []
+}
+JSON
+    echo "Created default manifest: $CONFIG_FILE"
+  else
+    echo "Manifest not found: $CONFIG_FILE" >&2
+    exit 1
+  fi
 fi
 
 if ! command -v node >/dev/null 2>&1; then
