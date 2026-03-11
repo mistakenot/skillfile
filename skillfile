@@ -74,8 +74,9 @@ if [[ ! -f "$CONFIG_FILE" ]]; then
   if [[ "$CONFIG_FILE" == "skills.json" ]]; then
     cat > "$CONFIG_FILE" <<'JSON'
 {
+  "version": 2,
   "agents": ["claude", "codex"],
-  "skills": []
+  "skills": {}
 }
 JSON
     echo "Created default manifest: $CONFIG_FILE"
@@ -103,6 +104,40 @@ else
   exit 1
 fi
 
+migrate_manifest() {
+  node -e '
+    const fs = require("fs");
+    const configFile = process.argv[1];
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(configFile, "utf8"));
+    } catch (error) {
+      console.error(`Invalid JSON in ${configFile}: ${error.message}`);
+      process.exit(2);
+    }
+    if (data.version === 2) {
+      process.exit(0);
+    }
+    if (Array.isArray(data.skills)) {
+      const migrated = {};
+      for (const skill of data.skills) {
+        if (typeof skill === "string" && skill.trim().length > 0) {
+          migrated[skill.trim()] = {};
+        }
+      }
+      data.skills = migrated;
+      data.version = 2;
+      fs.writeFileSync(configFile, JSON.stringify(data, null, 2) + "\n");
+      console.log("Migrated " + configFile + " to v2 format");
+    } else if (!data.version) {
+      data.version = 2;
+      fs.writeFileSync(configFile, JSON.stringify(data, null, 2) + "\n");
+    }
+  ' "$CONFIG_FILE"
+}
+
+migrate_manifest
+
 parse_manifest() {
   node -e '
     const fs = require("fs");
@@ -115,29 +150,34 @@ parse_manifest() {
       process.exit(2);
     }
     const agents = Array.isArray(data.agents) ? data.agents : [];
-    const skills = Array.isArray(data.skills) ? data.skills : [];
     for (const agent of agents) {
       if (typeof agent === "string" && agent.trim().length > 0) {
         console.log(`A\t${agent.trim()}`);
       }
     }
-    for (const skill of skills) {
-      if (typeof skill === "string" && skill.trim().length > 0) {
-        console.log(`S\t${skill.trim()}`);
+    const skills = data.skills && typeof data.skills === "object" && !Array.isArray(data.skills)
+      ? data.skills : {};
+    for (const [source, opts] of Object.entries(skills)) {
+      if (typeof source === "string" && source.trim().length > 0) {
+        const skillFlag = opts && typeof opts.skill === "string" && opts.skill.trim().length > 0
+          ? opts.skill.trim() : "";
+        console.log(`S\t${source.trim()}\t${skillFlag}`);
       }
     }
   ' "$CONFIG_FILE"
 }
 
 SKILLS_LIST=()
+SKILLS_FLAGS=()
 AGENTS_LIST=()
 NORMALIZED_AGENTS=()
-while IFS=$'\t' read -r kind item; do
+while IFS=$'\t' read -r kind item extra; do
   if [[ -n "$item" ]]; then
     if [[ "$kind" == "A" ]]; then
       AGENTS_LIST+=("$item")
     elif [[ "$kind" == "S" ]]; then
       SKILLS_LIST+=("$item")
+      SKILLS_FLAGS+=("${extra:-}")
     fi
   fi
 done < <(parse_manifest)
@@ -206,8 +246,13 @@ fi
 
 echo "Installing skills..."
 
-for skill in "${SKILLS_LIST[@]}"; do
+for i in "${!SKILLS_LIST[@]}"; do
+  skill="${SKILLS_LIST[$i]}"
+  skill_flag="${SKILLS_FLAGS[$i]:-}"
   cmd=("${SKILLS_CMD[@]}" install "$skill")
+  if [[ -n "$skill_flag" ]]; then
+    cmd+=("--skill" "$skill_flag")
+  fi
   if [[ ${#NORMALIZED_AGENTS[@]} -gt 0 ]]; then
     for agent in "${NORMALIZED_AGENTS[@]}"; do
       cmd+=("-a" "$agent")

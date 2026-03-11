@@ -42,12 +42,14 @@ Create `skills.json` in your project root:
 
 ```json
 {
+  "version": 2,
   "agents": ["codex", "claude", "opencode"],
-  "skills": [
-    "https://github.com/mistakenot/claudetools/plugins/beads/skills/beads",
-    "vercel-labs/agent-skills",
-    "./testing/test-skill"
-  ]
+  "skills": {
+    "https://github.com/mistakenot/claudetools/plugins/beads/skills/beads": {},
+    "vercel-labs/agent-skills": {},
+    "https://github.com/steveyegge/beads": { "skill": "beads" },
+    "./testing/test-skill": {}
+  }
 }
 ```
 
@@ -72,8 +74,13 @@ If update checks fail, installation still proceeds.
 ## `skills.json` Schema
 
 Root object fields:
+- `version`: `number` — must be `2` for the current format
 - `agents`: `string[]` (required unless using `--all`)
-- `skills`: `string[]` (required)
+- `skills`: `object` (required) — keys are skill sources, values are option objects
+
+### `version`
+
+Set to `2`. If omitted (v1 format with `skills` as a string array), `skillfile` auto-migrates the file in place.
 
 ### `agents`
 
@@ -94,38 +101,55 @@ Example:
 
 ### `skills`
 
-Array of skill sources to install.
+Object mapping skill sources to option objects.
 
-Supported examples:
-- GitHub path: `"https://github.com/mistakenot/claudetools/plugins/beads/skills/beads"`
+Keys are skill sources (same formats as `npx skills add <source>`):
+- GitHub URL: `"https://github.com/steveyegge/beads"`
 - GitHub shorthand: `"vercel-labs/agent-skills"`
 - Local path: `"./testing/test-skill"`
 
+Values are option objects:
+- `{}` — install all skills from the source (default)
+- `{ "skill": "<name>" }` — only install a specific skill (maps to `--skill <name>`)
+
 Rules:
-- Each value should be a non-empty string.
 - Entries are installed in listed order.
 
 Example:
 
 ```json
 {
-  "skills": [
-    "./testing/test-skill",
-    "vercel-labs/agent-skills"
-  ]
+  "skills": {
+    "./testing/test-skill": {},
+    "https://github.com/steveyegge/beads": { "skill": "beads" }
+  }
 }
+```
+
+### Migration from v1
+
+Old v1 format (skills as a string array) is auto-migrated on first run:
+
+```json
+// v1 (old)
+{ "skills": ["vercel-labs/agent-skills", "./testing/test-skill"] }
+
+// v2 (auto-converted)
+{ "version": 2, "skills": { "vercel-labs/agent-skills": {}, "./testing/test-skill": {} } }
 ```
 
 ### Full Example
 
 ```json
 {
+  "version": 2,
   "agents": ["codex", "claude", "opencode"],
-  "skills": [
-    "https://github.com/mistakenot/claudetools/plugins/beads/skills/beads",
-    "vercel-labs/agent-skills",
-    "./testing/test-skill"
-  ]
+  "skills": {
+    "https://github.com/mistakenot/claudetools/plugins/beads/skills/beads": {},
+    "vercel-labs/agent-skills": {},
+    "https://github.com/steveyegge/beads": { "skill": "beads" },
+    "./testing/test-skill": {}
+  }
 }
 ```
 

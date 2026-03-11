@@ -1,8 +1,9 @@
 {
+  "version": 2,
   "agents": ["codex", "claude", "opencode"],
-  "skills": [
-    "https://github.com/mistakenot/claudetools/plugins/beads/skills/beads",
-    "vercel-labs/agent-skills",
-    "./testing/test-skill"
-  ]
+  "skills": {
+    "https://github.com/mistakenot/claudetools/plugins/beads/skills/beads": {},
+    "vercel-labs/agent-skills": {},
+    "./testing/test-skill": {}
+  }
 }
